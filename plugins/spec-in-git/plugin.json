@@ -1,0 +1,6 @@
+{
+  "id": "spec-in-git",
+  "name": "spec-in-git",
+  "priority": 50,
+  "description": "Propose, review and publish versioned specifications on GitHub."
+}

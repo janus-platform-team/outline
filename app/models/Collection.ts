@@ -38,6 +38,10 @@ export default class Collection extends ParanoidModel {
   @observable
   name: string;
 
+  /** Server-managed Git binding, independent of the collection's display name. */
+  @observable
+  specInGit?: boolean;
+
   /** The reason this collection is archived. */
   @observable
   deprecatedReason: string | null = null;

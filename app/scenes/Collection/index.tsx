@@ -34,6 +34,7 @@ import { usePinnedDocuments } from "~/hooks/usePinnedDocuments";
 import usePolicy from "~/hooks/usePolicy";
 import useStores from "~/hooks/useStores";
 import { NotFoundError } from "~/utils/errors";
+import { PluginManager } from "~/utils/PluginManager";
 import {
   collectionEditPath,
   collectionPath,
@@ -141,6 +142,7 @@ const CollectionScene = observer(function CollectionScene_() {
   }
 
   const showOverview = can.update || hasDescription;
+  const extensions = PluginManager.collectionHooks(collection, user);
 
   return (
     <Scene
@@ -187,6 +189,10 @@ const CollectionScene = observer(function CollectionScene_() {
             isEditing={isEditRoute || !user?.separateEditMode}
           />
           <CollectionMeta collection={collection} />
+          {!isEditRoute &&
+            extensions.map(({ id, value }) => (
+              <value.overview key={id} collection={collection} />
+            ))}
 
           <PinnedDocuments
             pins={pins}
@@ -236,7 +242,9 @@ const CollectionScene = observer(function CollectionScene_() {
                 )}
               </Route>
               {collection.isEmpty ? (
-                <Empty collection={collection} />
+                extensions.length ? null : (
+                  <Empty collection={collection} />
+                )
               ) : !collection.isArchived ? (
                 <>
                   <Route

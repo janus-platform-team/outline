@@ -21,6 +21,7 @@ import SidebarContext from "./SidebarContext";
 import SidebarLink from "./SidebarLink";
 import Text from "@shared/components/Text";
 import usePolicy from "~/hooks/usePolicy";
+import { Hook, PluginManager } from "~/utils/PluginManager";
 
 const headerActions = [createCollection];
 
@@ -110,6 +111,9 @@ function Collections() {
                 />
               )}
             />
+            {PluginManager.getHooks(Hook.Collection).map(({ id, value }) => (
+              <value.setup key={id} />
+            ))}
             <SidebarAction action={createCollection} depth={0} />
           </Relative>
         </Header>

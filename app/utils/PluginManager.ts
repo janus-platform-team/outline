@@ -2,6 +2,7 @@ import { isArray, sortBy } from "es-toolkit/compat";
 import { action, makeObservable, observable, runInAction } from "mobx";
 import type { IObservableArray } from "mobx";
 import type { EmbedDescriptor } from "@shared/editor/embeds";
+import type Collection from "~/models/Collection";
 import type Team from "~/models/Team";
 import type User from "~/models/User";
 import type { LazyComponent } from "~/components/LazyLoad";
@@ -18,6 +19,7 @@ export enum Hook {
   Icon = "icon",
   Route = "route",
   SidebarItem = "sidebarItem",
+  Collection = "collection",
   Embed = "embed",
 }
 
@@ -73,6 +75,14 @@ type PluginValueMap = {
     enabled?: (team: Team, user: User) => boolean;
   };
   [Hook.Embed]: EmbedDescriptor;
+  [Hook.Collection]: {
+    /** Add external children without mutating Outline's native document tree. */
+    appliesTo: (collection: Collection, user: User) => boolean;
+    sidebar: React.ComponentType<{ collection: Collection; depth: number }>;
+    overview: React.ComponentType<{ collection: Collection }>;
+    setup: React.ComponentType;
+    newItem: (collection: Collection) => { label: string; to: string };
+  };
 };
 
 export type Plugin<T extends Hook> = {
@@ -146,6 +156,15 @@ export class PluginManager {
   public static getHooks<T extends Hook>(type: T) {
     const plugins = this.plugins.get(type) ?? [];
     return sortBy([...plugins], "priority") as Plugin<T>[];
+  }
+
+  /** Return the extensions available to this user in a live collection. */
+  public static collectionHooks(collection: Collection, user: User) {
+    return collection.isActive
+      ? this.getHooks(Hook.Collection).filter(({ value }) =>
+          value.appliesTo(collection, user)
+        )
+      : [];
   }
 
   /**

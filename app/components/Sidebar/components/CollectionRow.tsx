@@ -7,6 +7,15 @@ import { mergeRefs } from "react-merge-refs";
 import type { match } from "react-router";
 import { CollectionValidation, DocumentValidation } from "@shared/validations";
 import type Collection from "~/models/Collection";
+import {
+  createAction,
+  createInternalLinkAction,
+  createRootMenuAction,
+} from "~/actions";
+import { ActiveCollectionSection } from "~/actions/sections";
+import { DropdownMenu } from "~/components/Menu/DropdownMenu";
+import useCurrentUser from "~/hooks/useCurrentUser";
+import { PluginManager } from "~/utils/PluginManager";
 import EditableTitle, { type RefHandle } from "~/components/EditableTitle";
 import Fade from "~/components/Fade";
 import CollectionIcon from "~/components/Icons/CollectionIcon";
@@ -117,6 +126,13 @@ function CollectionRow({
   children,
 }: CollectionRowProps) {
   const { t } = useTranslation();
+  const user = useCurrentUser({ rejectOnEmpty: false });
+  const extraItems =
+    canCreateChild && user
+      ? PluginManager.collectionHooks(collection, user).map(({ value }) =>
+          value.newItem(collection)
+        )
+      : [];
   const sidebarContext = useSidebarContext();
   const [isEditing, setIsEditingState] = React.useState(false);
   const setIsEditing = React.useCallback(
@@ -131,8 +147,8 @@ function CollectionRow({
   const newChildTitleRef = React.useRef<RefHandle>(null);
 
   const handleAddChild = React.useCallback(
-    (ev: React.MouseEvent<HTMLButtonElement>) => {
-      ev.preventDefault();
+    (ev?: React.MouseEvent<HTMLButtonElement>) => {
+      ev?.preventDefault();
       setIsAddingNewChild();
       onExpand?.();
     },
@@ -185,15 +201,40 @@ function CollectionRow({
   const menuVisible = hasMenuContent && !isEditing;
   const menuElement = menuVisible ? (
     <Fade>
-      {canCreateChild && (
-        <Tooltip content={t("New doc")} delay={500}>
-          <NudeButton
-            aria-label={t("New nested document")}
-            onClick={handleAddChild}
-          >
+      {extraItems.length > 0 ? (
+        <DropdownMenu
+          ariaLabel={t("Create in collection")}
+          align="end"
+          action={createRootMenuAction([
+            createAction({
+              name: t("Document"),
+              section: ActiveCollectionSection,
+              perform: () => handleAddChild(),
+            }),
+            ...extraItems.map(({ label, to }) =>
+              createInternalLinkAction({
+                name: label,
+                to,
+                section: ActiveCollectionSection,
+              })
+            ),
+          ])}
+        >
+          <NudeButton aria-label={t("Create in collection")}>
             <PlusIcon />
           </NudeButton>
-        </Tooltip>
+        </DropdownMenu>
+      ) : (
+        canCreateChild && (
+          <Tooltip content={t("New doc")} delay={500}>
+            <NudeButton
+              aria-label={t("New nested document")}
+              onClick={handleAddChild}
+            >
+              <PlusIcon />
+            </NudeButton>
+          </Tooltip>
+        )
       )}
       {menu}
     </Fade>

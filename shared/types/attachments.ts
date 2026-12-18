@@ -11,6 +11,10 @@ export enum AttachmentPreset {
 
 /** Metadata about the origin of a document, collection, or revision. */
 export type SourceMetadata = {
+  /** Self-reference so copying a collection never copies its Git binding. */
+  specInGit?: { teamId: string; collectionId: string };
+  /** @deprecated Read only for collections bound before the plugin rename. */
+  specgit?: SourceMetadata["specInGit"];
   /** The original source file name. */
   fileName?: string;
   /** The original source mime type. */
