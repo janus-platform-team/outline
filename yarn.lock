@@ -15535,6 +15535,7 @@ __metadata:
     "@vitejs/plugin-react": "npm:^6.1.1"
     "@vitest/ui": "npm:^4.1.11"
     addressparser: "npm:^1.0.1"
+    ajv: "npm:^8.17.1"
     async-sema: "npm:^3.1.1"
     browserslist-to-esbuild: "npm:^1.2.0"
     bull: "npm:^4.16.5"

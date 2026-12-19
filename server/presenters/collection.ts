@@ -59,6 +59,12 @@ export default async function presentCollection(
   }
 
   if (!options.isPublic) {
+    const binding =
+      collection.sourceMetadata?.specInGit ?? collection.sourceMetadata?.specgit;
+    res.specInGit =
+      collection.isActive &&
+      binding?.collectionId === collection.id &&
+      binding?.teamId === collection.teamId;
     res.index = collection.index;
     res.sharing = collection.sharing;
     res.commenting = collection.commenting;

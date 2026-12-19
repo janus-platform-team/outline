@@ -9,8 +9,10 @@ import DocumentsLoader from "~/components/DocumentsLoader";
 import { ResizingHeightContainer } from "~/components/ResizingHeightContainer";
 import Text from "~/components/Text";
 import { useComputed } from "~/hooks/useComputed";
+import useCurrentUser from "~/hooks/useCurrentUser";
 import useStores from "~/hooks/useStores";
 import history from "~/utils/history";
+import { PluginManager } from "~/utils/PluginManager";
 import useCollectionDocuments from "../hooks/useCollectionDocuments";
 import { useDropToChangeCollection } from "../hooks/useDragAndDrop";
 import SidebarExpansionContext, {
@@ -46,6 +48,10 @@ function CollectionLinkChildren({
   // Documents sit one level below the collection, with a minimum that leaves
   // room for their own disclosure to the left of the label.
   const childDepth = Math.max(depth + 1, 2);
+  const extensions = PluginManager.collectionHooks(
+    collection,
+    useCurrentUser()
+  );
   const { documents } = useStores();
   const { t } = useTranslation();
   // Scoped to this collection so that other collections do not re-render when
@@ -77,6 +83,13 @@ function CollectionLinkChildren({
         <DynamicDropCursor collection={collection} />
         <DocumentsLoader collection={collection} enabled={expanded}>
           {children}
+          {extensions.map(({ id, value }) => (
+            <value.sidebar
+              key={id}
+              collection={collection}
+              depth={childDepth}
+            />
+          ))}
           {!childDocuments && (
             <ResizingHeightContainer hideOverflow>
               <Loading />
@@ -90,7 +103,7 @@ function CollectionLinkChildren({
               prefetchDocument={prefetchDocument}
             />
           )}
-          {childDocuments?.length === 0 && !children && (
+          {childDocuments?.length === 0 && !children && !extensions.length && (
             <SidebarLink
               label={
                 <Text type="tertiary" size="small" italic>

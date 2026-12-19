@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["id", "domain", "layer", "status", "owners", "impacts"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*$" },
+    "domain": { "$ref": "#/definitions/text" },
+    "layer": { "enum": ["product", "engineering"] },
+    "status": { "enum": ["approved", "proposed"] },
+    "owners": { "$ref": "#/definitions/list" },
+    "impacts": { "$ref": "#/definitions/list" }
+  },
+  "if": { "properties": { "layer": { "const": "product" } } },
+  "then": { "properties": { "owners": { "type": "array", "contains": { "const": "product" } } } },
+  "else": { "properties": { "owners": { "type": "array", "contains": { "const": "engineering" } } } },
+  "definitions": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "list": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/text" } }
+  }
+}
