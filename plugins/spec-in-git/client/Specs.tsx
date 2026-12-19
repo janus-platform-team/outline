@@ -468,11 +468,19 @@ export function Specs({
                     </Button>
                   </Message>
                 )}
-                <NewSpec
-                  paths={file.paths}
-                  disabled={busy || !!stale}
-                  onCreate={state.createSpec}
-                />
+                {proposal?.impact ? (
+                  <NewSpec
+                    paths={file.paths}
+                    impact={proposal.impact}
+                    disabled={busy || !!stale}
+                    onCreate={state.createSpec}
+                  />
+                ) : (
+                  <Message role="alert">
+                    Start a proposal with requirements and affected components
+                    before creating a specification.
+                  </Message>
+                )}
               </>
             )
           ) : (

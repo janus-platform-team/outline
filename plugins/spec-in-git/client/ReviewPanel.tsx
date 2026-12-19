@@ -54,6 +54,12 @@ export function ReviewPanel({
     }
     onSuccess?.();
   };
+  const requestReview = (change: Proposal) =>
+    submit({
+      action: "openPR",
+      title: `${change.ticket} · ${change.title}`.slice(0, 240),
+      body: `${change.body}\n\n${[change.ticket, ...(change.impact?.additionalIssues ?? [])].map(linearUrl).join("\n")}`,
+    });
 
   if (!pr) {
     if (proposal) {
@@ -68,13 +74,7 @@ export function ReviewPanel({
             <Button
               fullwidth
               disabled={disabled}
-              onClick={() =>
-                submit({
-                  action: "openPR",
-                  title: `${proposal.ticket} · ${proposal.title}`.slice(0, 240),
-                  body: `${proposal.body}\n\n${[proposal.ticket, ...(proposal.impact?.additionalIssues ?? [])].map(linearUrl).join("\n")}`,
-                })
-              }
+              onClick={() => requestReview(proposal)}
             >
               {t("Request review")}
             </Button>
@@ -121,6 +121,11 @@ export function ReviewPanel({
             <OpenIcon size={18} />
           </PullRequestLink>
         )}
+        {!pr.demo && proposal?.status === "draft" && (
+          <Button disabled={disabled} onClick={() => requestReview(proposal)}>
+            {t("Retry review request")}
+          </Button>
+        )}
         <Flex align="center" justify="space-between" gap={8} wrap>
           {pr.requiresCodeOwners
             ? t("Review status (CODEOWNERS required)")
@@ -133,10 +138,29 @@ export function ReviewPanel({
               {t("CI checks ({{ total }})", { total: pr.checks.length })}
             </summary>
             {pr.checks.map((check, index) => (
-              <Check key={`${check.name}-${index}`}>
-                <span>{check.name}</span>
-                <Status value={check.status} />
-              </Check>
+              <div key={`${check.name}-${index}`}>
+                <Check>
+                  {check.detailsUrl ? (
+                    <a
+                      href={check.detailsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {check.name} <OpenIcon size={14} />
+                    </a>
+                  ) : (
+                    <span>{check.name}</span>
+                  )}
+                  <Status value={check.status} />
+                </Check>
+                {!!check.missingApprovals?.length && (
+                  <Text size="small" role="status">
+                    {t("Missing approval: {{ roles }}", {
+                      roles: check.missingApprovals.join(", "),
+                    })}
+                  </Text>
+                )}
+              </div>
             ))}
           </details>
         ) : (

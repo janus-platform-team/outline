@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cpKey, impactSchema } from "../shared/impact";
+import { cpKey, savedImpactSchema } from "../shared/impact";
 import { issueKey, proposalId, type Proposal } from "../shared/types";
 
 /** Generate a unique internal ref even for two changes on the same ticket. */
@@ -26,7 +26,7 @@ export function proposalTrailers(
   const lines = [`Change-Proposal: ${id}`, `Linear-Issue: ${ticket}`];
   // Preserve edit access to pre-pilot drafts, without inventing release impact.
   if (impact) {
-    const data = impactSchema.parse(impact);
+    const data = savedImpactSchema.parse(impact);
     lines.push(
       ...(data.additionalIssues ?? []).map((key) => `Linear-Issue: ${key}`),
       ...data.requirements.map((key) => `Requirement: ${key}`),

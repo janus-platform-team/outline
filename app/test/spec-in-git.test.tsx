@@ -75,7 +75,8 @@ vi.mock("plugins/spec-in-git/client/SpecEditor", async () => {
 
 const branch = "spec-in-git/LSA-40-proposal";
 const path = "specs/mobile.md";
-const source = "---\nid: MOBILE\n---\n### MOBILE-REQ-001\nOld text\n";
+const source =
+  "---\nid: MOBILE\ndomain: mobile\nstatus: approved\nlayer: product\nowners: [product]\nimpacts: [vertex-ui]\n---\n### MOBILE-REQ-001\nOld text\n";
 const base = "a".repeat(40);
 const external = "b".repeat(40);
 const saved = "c".repeat(40);
@@ -86,6 +87,7 @@ const change: Proposal = {
     requirements: ["MOBILE-REQ-001"],
     components: ["vertex-ui", "vertex-api"],
     semver: "minor",
+    uiImpact: true,
     featureFlag: "extended_check_in",
     dependsOn: ["CP-43"],
   },
@@ -171,6 +173,12 @@ describe("Specs proposal scene", () => {
     type('[aria-label="Components"]', "vertex-ui, vertex-api");
     type('[aria-label="Feature flag"]', "extended_check_in");
     type('[aria-label="Depends on"]', "CP-43");
+    expect(button("Create proposal").disabled).toBe(true);
+    act(() =>
+      container
+        .querySelector<HTMLInputElement>('input[name="uiImpact"]')!
+        .click()
+    );
     await click("Create proposal");
   }
 
@@ -283,7 +291,14 @@ describe("Specs proposal scene", () => {
                 reason:
                   "Only release automation can publish verified specifications.",
                 decision: "APPROVED",
-                checks: [],
+                checks: [
+                  {
+                    name: "approvals",
+                    status: "FAILURE",
+                    missingApprovals: ["design", "engineering"],
+                    detailsUrl: "https://github.com/org/repo/actions/runs/12",
+                  },
+                ],
                 threads: [],
                 files: [],
               },
@@ -303,6 +318,13 @@ describe("Specs proposal scene", () => {
       );
     });
     expect(container.textContent).toContain("Only release automation");
+    expect(container.textContent).toContain("UI/UX impact: Yes");
+    expect(container.textContent).toContain(
+      "Missing approval: design, engineering"
+    );
+    expect(
+      container.querySelector('a[href$="/actions/runs/12"]')?.textContent
+    ).toContain("approvals");
     expect(container.textContent).toContain("extended_check_in");
     expect(container.textContent).not.toContain("Publish");
   });
@@ -549,6 +571,9 @@ describe("Specs proposal scene", () => {
         create: true,
         branch,
         path: "specs/new-policy.md",
+        content: expect.stringContaining(
+          'layer: product\nstatus: proposed\nowners: [product]\nimpacts: ["vertex-ui","vertex-api"]'
+        ),
         sha: base,
       })
     );
@@ -556,7 +581,7 @@ describe("Specs proposal scene", () => {
       container.querySelector<HTMLTextAreaElement>(
         '[aria-label="Specification"]'
       )?.value
-    ).toContain("NEW-POLICY-REQ-001");
+    ).toContain("MOBILE-REQ-001");
     expect(collection.documents).toEqual([
       { id: "note", title: "Meeting notes" },
     ]);
@@ -711,7 +736,7 @@ describe("Specs proposal scene", () => {
       type('[aria-label="Specification"]', source.replace("Old", "New"));
       expect(button("Request review").disabled).toBe(true);
       sha = external;
-      content = source.replace("MOBILE\n", "MOBILE\nstatus: draft\n");
+      content = source.replace("status: approved", "status: proposed");
       await click("Refresh");
       expect(container.textContent).toContain("Non-overlapping edits combined");
       type('[aria-label="Change summary"]', "Update the mobile spec");
@@ -724,7 +749,7 @@ describe("Specs proposal scene", () => {
           path,
           content: source
             .replace("Old", "New")
-            .replace("MOBILE\n", "MOBILE\nstatus: draft\n"),
+            .replace("status: approved", "status: proposed"),
         })
       );
       await click("Request review");

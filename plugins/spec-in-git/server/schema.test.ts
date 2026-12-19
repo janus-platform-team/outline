@@ -8,7 +8,8 @@ const edit = {
   branch: "feat/LSA-40-proposal",
   sha: "a".repeat(40),
   title: "Describe mobile sync",
-  content: "---\nid: MOBILE\n---\n\n### MOB-REQ-001\n",
+  content:
+    "---\nid: MOBILE\ndomain: mobile\nlayer: product\nstatus: proposed\nowners: [product]\nimpacts: [vertex-ui]\n---\n\n### MOB-REQ-001\n",
 };
 
 describe("spec operations", () => {
@@ -16,6 +17,7 @@ describe("spec operations", () => {
     requirements: ["MOBILE-REQ-001"],
     components: ["vertex-ui"],
     semver: "minor",
+    uiImpact: true,
     featureFlag: "early_check_in",
     dependsOn: ["CP-43"],
   };
@@ -62,6 +64,8 @@ describe("spec operations", () => {
     };
     expect(operation.safeParse(create).success).toBe(false);
     for (const fields of [
+      { uiImpact: undefined },
+      { uiImpact: "false" },
       { requirements: [] },
       { requirements: ["MOB-001\nSemver: major"] },
       { components: ["vertex-ui\rComponent: bad"] },
@@ -103,6 +107,10 @@ describe("spec operations", () => {
       path: edit.path,
     };
     expect(operation.parse(change).ticket).toBe("LSA-40");
+    expect(
+      operation.parse({ ...change, impact: { ...impact, uiImpact: false } })
+        .impact?.uiImpact
+    ).toBe(false);
     for (const fields of [
       { ticket: "bad" },
       { body: " " },
@@ -142,6 +150,27 @@ describe("spec operations", () => {
   it("accepts proposal commits without normalizing the source", () => {
     expect(operation.parse(edit)).toEqual(edit);
   });
+
+  it.each([
+    ["status: proposed", "status: draft"],
+    ["status: proposed", "status: approved"],
+    ["[vertex-ui]", "[]"],
+    ["[product]", "[engineering]"],
+    ["id: MOBILE", "id: MOBILE\nid: OTHER"],
+    ["### MOB-REQ-001", "### MOB-REQ-001\n## MOB-REQ-001"],
+    ["### MOB-REQ-001", "[Other](other.md)"],
+  ])(
+    "rejects invalid new documents before saving: %s → %s",
+    (before, after) => {
+      expect(
+        operation.safeParse({
+          ...edit,
+          create: true,
+          content: edit.content.replace(before, after),
+        }).success
+      ).toBe(false);
+    }
+  );
 
   it("keeps create-only commits bound to a proposal, spec path and head", () => {
     const create = { ...edit, create: true };

@@ -27,6 +27,8 @@ export type Impact = {
   requirements: string[];
   components: string[];
   semver: (typeof impacts)[number];
+  /** Only proposals saved before UI/UX classification may omit this. */
+  uiImpact?: boolean;
   featureFlag?: string;
   dependsOn?: string[];
   additionalIssues?: string[];
@@ -111,7 +113,12 @@ export interface PullRequest {
   demo?: { description?: string; notes: string[] };
   title: string;
   sha: string;
-  checks: { name: string; status: string }[];
+  checks: {
+    name: string;
+    status: string;
+    missingApprovals?: string[];
+    detailsUrl?: string;
+  }[];
   decision: string;
   requiresCodeOwners: boolean;
   canMerge: boolean;
@@ -143,11 +150,15 @@ export interface Sync {
   vector: string;
 }
 
-/** Build a draft whose file name and first requirement share a stable slug. */
+export type SpecLayer = "product" | "engineering";
+
+/** The document ID is fixed at creation. Engineering references Product's IDs. */
 export function newSpecDraft(
   paths: string[],
   title: string,
   folder: string,
+  layer: SpecLayer,
+  impact: Pick<Impact, "components" | "requirements">,
   filename?: string
 ) {
   const base = title
@@ -170,12 +181,22 @@ export function newSpecDraft(
     `${folder ? `${folder.replace(/\//g, "-")}-` : ""}${slug}`.toUpperCase();
   const id = /^[A-Z]/.test(key) ? key : `SPEC-${key}`;
   const domain = folder.split("/").pop() || "general";
+  const section =
+    layer === "engineering"
+      ? `## Technical refinement\n\n${impact.requirements.map((key) => `[[${key}]]`).join(", ")}`
+      : impact.requirements
+          .map(
+            (key) =>
+              `## ${key} · Expected behavior\n\nDescribe what must happen and how to verify it.`
+          )
+          .join("\n\n");
   const content = `---
 id: ${JSON.stringify(id)}
 domain: ${JSON.stringify(domain)}
-status: draft
-owners: [product]
-impacts: []
+layer: ${layer}
+status: proposed
+owners: [${layer}]
+impacts: ${JSON.stringify(impact.components)}
 ---
 # ${title.trim()}
 
@@ -183,9 +204,7 @@ impacts: []
 
 Describe the problem and who it affects.
 
-## ${id}-REQ-001 · Expected behavior
-
-Describe what must happen and how to verify it.
+${section}
 `;
   return { slug, path, content, exists: taken.has(path.toLowerCase()) };
 }

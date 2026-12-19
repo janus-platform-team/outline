@@ -54,6 +54,12 @@ export function ProposalImpact({ proposal }: { proposal: Proposal }) {
           ))}{" "}
           Requirements: {impact.requirements.join(", ")} · {impact.semver} ·
           Components: {impact.components.join(", ")}
+          {" · UI/UX impact: "}
+          {impact.uiImpact === undefined
+            ? "not recorded"
+            : impact.uiImpact
+              ? "Yes (Design approval required)"
+              : "No"}
           {impact.featureFlag && ` · Flag: ${impact.featureFlag}`}
           {impact.dependsOn && ` · Depends on: ${impact.dependsOn.join(", ")}`}
         </p>
@@ -88,6 +94,7 @@ export function ProposalForm({ busy, onCreate, onCancel }: ProposalFormProps) {
   const [requirements, setRequirements] = useState("");
   const [components, setComponents] = useState("");
   const [semver, setSemver] = useState<Impact["semver"]>("minor");
+  const [uiImpact, setUiImpact] = useState<boolean>();
   const [featureFlag, setFeatureFlag] = useState("");
   const [dependsOn, setDependsOn] = useState("");
   const [ticket, ...additionalIssues] = tokens(key).map(linearKey);
@@ -97,6 +104,7 @@ export function ProposalForm({ busy, onCreate, onCancel }: ProposalFormProps) {
     requirements: tokens(requirements.toUpperCase()),
     components: tokens(components),
     semver,
+    uiImpact,
     featureFlag: featureFlag.trim() || undefined,
     dependsOn: dependsOn.trim() ? tokens(dependsOn.toUpperCase()) : undefined,
     additionalIssues: additionalIssues.length ? additionalIssues : undefined,
@@ -164,6 +172,29 @@ export function ProposalForm({ busy, onCreate, onCancel }: ProposalFormProps) {
         margin={0}
         required
       />
+      <fieldset disabled={busy}>
+        <legend>{t("Does this change affect UI/UX?")}</legend>
+        <label>
+          <input
+            type="radio"
+            name="uiImpact"
+            checked={uiImpact === true}
+            onChange={() => setUiImpact(true)}
+            required
+          />
+          {t("Yes, Design approval is required")}
+        </label>{" "}
+        <label>
+          <input
+            type="radio"
+            name="uiImpact"
+            checked={uiImpact === false}
+            onChange={() => setUiImpact(false)}
+            required
+          />
+          {t("No")}
+        </label>
+      </fieldset>
       <label>
         Version impact{" "}
         <select

@@ -2,7 +2,7 @@ import type { Octokit } from "octokit";
 import { ValidationError } from "@server/errors";
 import Redis from "@server/storage/redis";
 import { MutexLock } from "@server/utils/MutexLock";
-import type { Proposal } from "../shared/types";
+import type { Proposal, Request } from "../shared/types";
 
 export type ManagedProposal = Omit<
   Proposal,
@@ -14,6 +14,90 @@ export type ManagedProposal = Omit<
 
 function terminal({ status }: ManagedProposal) {
   return status === "published" || status === "abandoned";
+}
+
+/** PR creation and labelling are separate writes. Recover an unlinked PR after either a label or Redis failure. */
+export async function openProposal(
+  client: Octokit,
+  repository: { owner: string; repo: string },
+  proposal: ManagedProposal,
+  input: Request,
+  sha: string
+) {
+  const { branch, impact } = proposal;
+  const { pulls, issues } = client.rest;
+  const { data: existing } = await pulls.list({
+    ...repository,
+    state: "open",
+    head: `${repository.owner}:${branch}`,
+    base: "main",
+    per_page: 2,
+  });
+  if (
+    existing.length > 1 ||
+    (input.number !== undefined && input.number !== existing[0]?.number)
+  ) {
+    throw ValidationError("Pull request changed. Refresh before retrying.");
+  }
+  const pr =
+    existing[0] ??
+    (
+      await pulls.create({
+        ...repository,
+        head: branch,
+        base: "main",
+        title: input.title,
+        body: input.body,
+      })
+    ).data;
+  if (
+    pr.head.ref !== branch ||
+    pr.head.sha !== sha ||
+    pr.head.repo?.id !== pr.base.repo.id ||
+    pr.base.ref !== "main"
+  ) {
+    throw ValidationError("Pull request changed. Refresh before retrying.");
+  }
+
+  if (impact?.uiImpact !== undefined) {
+    const desired = impact.uiImpact ? "ui-impact" : "no-ui-impact";
+    const opposite = impact.uiImpact ? "no-ui-impact" : "ui-impact";
+    const target = { ...repository, issue_number: pr.number };
+    // Never replace the full label set: other reviewers may have added labels.
+    const names = (labels: { name: string }[]) =>
+      labels.map(({ name }) => name.toLowerCase());
+    let labels = names(pr.labels);
+    try {
+      if (!labels.includes(desired)) {
+        const { data } = await issues.addLabels({
+          ...target,
+          labels: [desired],
+        });
+        labels = names(data);
+      }
+      if (labels.includes(opposite)) {
+        const { data } = await issues.removeLabel({
+          ...target,
+          name: opposite,
+        });
+        labels = names(data);
+      }
+      if (!labels.includes(desired) || labels.includes(opposite)) {
+        throw new Error("Impact label not applied");
+      }
+    } catch {
+      throw ValidationError(
+        `PR #${pr.number} is open. Check GitHub label permissions and the ${desired} label, then retry requesting review.`
+      );
+    }
+  }
+
+  if (proposal.pull?.id !== pr.node_id || proposal.sha !== sha) {
+    proposal.status = "review";
+    proposal.sha = sha;
+    proposal.pull = { number: pr.number, id: pr.node_id };
+  }
+  return { number: pr.number };
 }
 
 /** An external push resets delivery even if the new revision is already approved. */
@@ -73,16 +157,47 @@ export async function withProposal(
 type Approval = {
   isDraft: boolean;
   reviewDecision: string | null;
+  headRefOid: string;
+  headRef: {
+    target: {
+      oid: string;
+      statusCheckRollup: {
+        contexts: {
+          totalCount: number;
+          nodes: (
+            | { name: string; conclusion: string | null }
+            | { context: string }
+          )[];
+        };
+      } | null;
+    };
+  } | null;
   baseRef: {
     branchProtectionRule: { dismissesStaleReviews: boolean } | null;
   } | null;
 };
 
-/** An APPROVED decision can otherwise survive a push to a different head. */
+/** GitHub's review decision alone does not cover the layer-specific policy. */
 export function hasApproval(pr: Approval) {
+  const target = pr.headRef?.target;
+  const contexts = target?.statusCheckRollup?.contexts;
+  if (
+    !contexts ||
+    target?.oid !== pr.headRefOid ||
+    contexts.totalCount !== contexts.nodes.length
+  ) {
+    return false;
+  }
+  const gates = contexts.nodes.filter(
+    (node) => "name" in node && node.name === "approvals"
+  );
   return (
     pr.isDraft === false &&
     pr.reviewDecision === "APPROVED" &&
+    gates.length > 0 &&
+    gates.every(
+      (gate) => "conclusion" in gate && gate.conclusion === "SUCCESS"
+    ) &&
     pr.baseRef?.branchProtectionRule?.dismissesStaleReviews === true
   );
 }
@@ -111,6 +226,13 @@ async function openReviews(client: Octokit, proposals: ManagedProposal[]) {
           ... on PullRequest {
             id state headRefName headRefOid baseRefName isDraft reviewDecision
             baseRef { branchProtectionRule { dismissesStaleReviews } }
+            headRef { target {
+              oid
+              ... on Commit { statusCheckRollup { contexts(first: 100) {
+                totalCount
+                nodes { ... on CheckRun { name conclusion } ... on StatusContext { context } }
+              } } }
+            } }
             reviewRequests(first: 100) {
               nodes { requestedReviewer { ... on User { login } } }
             }

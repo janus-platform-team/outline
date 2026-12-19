@@ -5,23 +5,26 @@ import { s } from "@shared/styles";
 import Button from "~/components/Button";
 import Input from "~/components/Input";
 import Text from "~/components/Text";
-import { newSpecDraft } from "../shared/types";
+import { newSpecDraft, type Impact, type SpecLayer } from "../shared/types";
 
 const segment = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Create a Markdown draft on the current proposal. */
 export function NewSpec({
   paths,
+  impact,
   disabled,
   onCreate,
 }: {
   paths: string[];
+  impact: Impact;
   disabled: boolean;
   onCreate: (path: string, content: string, title: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
+  const [layer, setLayer] = useState<SpecLayer>("product");
   const [filename, setFilename] = useState<string>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -30,6 +33,8 @@ export function NewSpec({
     paths,
     title,
     folder,
+    layer,
+    impact,
     filename
   );
   let problem = "";
@@ -70,6 +75,24 @@ export function NewSpec({
         }
       }}
     >
+      <label>
+        {t("Specification layer")}{" "}
+        <select
+          disabled={busy}
+          value={layer}
+          onChange={(event) =>
+            setLayer(
+              event.target.value === "engineering" ? "engineering" : "product"
+            )
+          }
+        >
+          <option value="product">{t("Product")}</option>
+          <option value="engineering">{t("Engineering")}</option>
+        </select>
+      </label>
+      <Text size="small" type="secondary">
+        {t("Affected components")}: {impact.components.join(", ")}
+      </Text>
       <Input
         label={t("Title")}
         placeholder={t("Appointment reminders")}

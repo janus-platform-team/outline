@@ -239,6 +239,7 @@ it("denies mutations to readers and viewers even with explicit viewer membership
           requirements: ["MOBILE-REQ-001"],
           components: ["vertex-ui"],
           semver: "minor",
+          uiImpact: true,
         },
         body: "Reduce queueing.",
       },

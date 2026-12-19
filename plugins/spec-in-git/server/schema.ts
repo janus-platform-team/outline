@@ -6,6 +6,7 @@ import {
   issueKey,
   linearKey,
 } from "../shared/types";
+import { parseSpecification } from "./specification";
 
 export const branch = z
   .string()
@@ -167,6 +168,17 @@ export const operation = z
         (!input.sha || !input.path || input.content === undefined)
       ) {
         invalid("Missing file or base revision");
+      } else if (action === "commit" && input.content !== undefined) {
+        try {
+          const doc = parseSpecification(input.content);
+          if (input.create && doc.approved) {
+            invalid("New specifications must be proposed before approval.");
+          }
+        } catch (error) {
+          invalid(
+            error instanceof Error ? error.message : "Invalid specification"
+          );
+        }
       }
       return;
     }

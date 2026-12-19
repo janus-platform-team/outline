@@ -45,6 +45,22 @@ describe("GitHub proposal summaries", () => {
                 state: "OPEN",
                 isDraft: false,
                 reviewDecision: "APPROVED",
+                headRef: {
+                  target: {
+                    oid: "head",
+                    statusCheckRollup: {
+                      contexts: {
+                        totalCount: 1,
+                        nodes: [
+                          {
+                            name: "approvals",
+                            conclusion: id === "3" ? "FAILURE" : "SUCCESS",
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
                 reviewRequests: {
                   nodes: [
                     {
@@ -81,6 +97,7 @@ describe("GitHub proposal summaries", () => {
       status: "review",
       needsReview: false,
     });
+    expect(byBranch.get("spec-in-git/3")?.status).toBe("review");
     expect(byBranch.get("spec-in-git/100")?.status).toBe("implemented");
     expect(byBranch.get("spec-in-git/101")).toMatchObject({
       status: "published",

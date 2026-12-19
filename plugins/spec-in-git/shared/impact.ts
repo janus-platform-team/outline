@@ -22,6 +22,7 @@ export const impactSchema = z.strictObject({
   ),
   components: identifiers(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, "component"),
   semver: z.enum(impacts),
+  uiImpact: z.boolean({ error: "Choose whether this change affects UI/UX" }),
   featureFlag: z
     .string()
     .max(128)
@@ -30,3 +31,6 @@ export const impactSchema = z.strictObject({
   dependsOn: identifiers(cpKey, "proposal ID").optional(),
   additionalIssues: identifiers(issueKey, "Linear issue").optional(),
 });
+
+/** Keep pre-classification drafts editable without assuming a negative answer. */
+export const savedImpactSchema = impactSchema.partial({ uiImpact: true });

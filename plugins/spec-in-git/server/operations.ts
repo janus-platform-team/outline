@@ -14,6 +14,7 @@ import {
   invalidatesApproval,
   listProposals,
   type ManagedProposal,
+  openProposal,
   withProposal,
 } from "./githubProposals";
 import { proposalBranch, proposalTrailers } from "./proposals";
@@ -129,8 +130,51 @@ type Protection = {
 };
 
 type Check =
-  | { name: string; status: string; conclusion: string | null }
-  | { context: string; state: string };
+  | {
+      name: string;
+      status: string;
+      conclusion: string | null;
+      detailsUrl: string | null;
+      annotations: { nodes: { message: string }[] } | null;
+    }
+  | {
+      context: string;
+      state: string;
+      description: string | null;
+      targetUrl: string | null;
+    };
+
+function summarizeCheck(check: Check): PullRequest["checks"][number] {
+  const name = "context" in check ? check.context : check.name;
+  const status =
+    "context" in check ? check.state : (check.conclusion ?? check.status);
+  const url = "context" in check ? check.targetUrl : check.detailsUrl;
+  const result: PullRequest["checks"][number] = { name, status };
+  if (url?.startsWith("https://")) {
+    result.detailsUrl = url;
+  }
+  if (status !== "SUCCESS" && /(?:^|\/\s*)approvals$/i.test(name)) {
+    const messages =
+      "context" in check
+        ? [check.description]
+        : (check.annotations?.nodes.map(({ message }) => message) ?? []);
+    const roles = new Set<string>();
+    for (const message of messages) {
+      const match = /Missing approval:\s*([a-z]+(?:,\s*[a-z]+)*)/i.exec(
+        message ?? ""
+      );
+      for (const role of match?.[1].toLowerCase().split(/,\s*/) ?? []) {
+        if (["design", "engineering", "product"].includes(role)) {
+          roles.add(role);
+        }
+      }
+    }
+    if (roles.size) {
+      result.missingApprovals = [...roles];
+    }
+  }
+  return result;
+}
 
 type Review = {
   number: number;
@@ -191,8 +235,11 @@ const reviewQuery = `query($owner: String!, $repo: String!, $branch: String!) {
                 contexts(first: 100) {
                   totalCount
                   nodes {
-                    ... on CheckRun { name status conclusion }
-                    ... on StatusContext { context state }
+                    ... on CheckRun {
+                      name status conclusion detailsUrl
+                      annotations(first: 10) { nodes { message } }
+                    }
+                    ... on StatusContext { context state description targetUrl }
                   }
                 }
               }
@@ -283,13 +330,7 @@ async function review(
     throw new Error("Pull request changed; refresh before continuing");
   }
   const rollup = pr.headRef.target.statusCheckRollup;
-  const checks = rollup
-    ? complete(rollup.contexts).map((check) =>
-        "context" in check
-          ? { name: check.context, status: check.state }
-          : { name: check.name, status: check.conclusion ?? check.status }
-      )
-    : [];
+  const checks = rollup ? complete(rollup.contexts).map(summarizeCheck) : [];
   const threads = complete(pr.reviewThreads).map(({ comments, ...thread }) => ({
     ...thread,
     comments: complete(comments).map(({ fullDatabaseId, author, body }) => {
@@ -630,6 +671,7 @@ async function executeBranch(
           "Proposal changed. Refresh before requesting review."
         );
       }
+      return openProposal(client, repository, proposal, input, sha);
     }
     const { data } = await pulls.create({
       ...repository,
@@ -638,11 +680,6 @@ async function executeBranch(
       title,
       body,
     });
-    if (proposal) {
-      proposal.status = "review";
-      proposal.sha = data.head.sha;
-      proposal.pull = { number: data.number, id: data.node_id };
-    }
     return { number: data.number };
   }
 

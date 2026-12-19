@@ -80,11 +80,10 @@ function review(overrides = {}) {
         oid: sha,
         statusCheckRollup: {
           state: "SUCCESS",
-          contexts: page({
-            name: "ci",
-            status: "COMPLETED",
-            conclusion: "SUCCESS",
-          }),
+          contexts: page(
+            { name: "ci", status: "COMPLETED", conclusion: "SUCCESS" },
+            { name: "approvals", status: "COMPLETED", conclusion: "SUCCESS" }
+          ),
         },
       },
     },
@@ -305,6 +304,63 @@ describe("spec-in-git operations", () => {
     expect(await run({ action: "review" })).toEqual({ pr: null });
   });
 
+  it("shows only missing roles from the approvals check, with CI details when available", async () => {
+    const detailsUrl = "https://github.com/org/repo/actions/runs/12";
+    const check = {
+      name: "approvals",
+      conclusion: "FAILURE",
+      status: "COMPLETED",
+      detailsUrl,
+      annotations: page(
+        { message: "Missing approval: design, engineering" },
+        { message: "Missing approval: engineering" },
+        { message: "Process completed with exit code 1." }
+      ),
+    };
+    const { run, requests } = setup(
+      review({
+        headRef: {
+          target: {
+            oid: sha,
+            statusCheckRollup: {
+              state: "FAILURE",
+              contexts: page<unknown>(
+                check,
+                { ...check, name: "ci", detailsUrl: "javascript:void(0)" },
+                { ...check, conclusion: "SUCCESS" },
+                {
+                  context: "spec / approvals",
+                  state: "FAILURE",
+                  description: "Missing approval: product",
+                }
+              ),
+            },
+          },
+        },
+      }),
+      { files: [file] }
+    );
+    expect(await run({ action: "review" })).toMatchObject({
+      pr: {
+        canMerge: false,
+        checks: [
+          {
+            name: "approvals",
+            status: "FAILURE",
+            detailsUrl,
+            missingApprovals: ["design", "engineering"],
+          },
+          { name: "ci", status: "FAILURE" },
+          { name: "approvals", status: "SUCCESS", detailsUrl },
+          { name: "spec / approvals", missingApprovals: ["product"] },
+        ],
+      },
+    });
+    expect(requests[0].body).toMatchObject({
+      query: expect.stringContaining("annotations(first: 10)"),
+    });
+  });
+
   it("maps review threads and both sides of the diff across multiple hunks", async () => {
     const { run, requests } = setup(review(), { files: [file] });
     expect(await run({ action: "review" })).toMatchObject({
@@ -312,7 +368,10 @@ describe("spec-in-git operations", () => {
         ...proposal,
         decision: "APPROVED",
         canMerge: true,
-        checks: [{ name: "ci", status: "SUCCESS" }],
+        checks: [
+          { name: "ci", status: "SUCCESS" },
+          { name: "approvals", status: "SUCCESS" },
+        ],
         requiresCodeOwners: true,
         files: [
           {
@@ -529,6 +588,7 @@ describe("managed GitHub proposals", () => {
     body: "Allow earlier arrival",
     impact: {
       semver: "minor",
+      uiImpact: true,
       requirements: ["MOBILE-REQ-001", "TIME-001"],
       components: ["vertex-ui", "vertex-api"],
       additionalIssues: ["LSA-39"],
@@ -543,10 +603,12 @@ describe("managed GitHub proposals", () => {
   const finish = { ...start, status: "implemented" } as const;
   const publish = { action: "merge", ...proposal } as const;
 
-  async function create() {
+  async function create(impact: Request["impact"] = input.impact) {
     const team = randomUUID();
     const api = setup(ref, { login: "Alice" }, {});
-    const { branch: name } = (await api.run(input, team)) as { branch: string };
+    const { branch: name } = (await api.run({ ...input, impact }, team)) as {
+      branch: string;
+    };
     const run = (request: Request, ...responses: unknown[]) => {
       api.responses.push(...responses);
       return api.run({ ...request, branch: name }, team);
@@ -562,18 +624,105 @@ describe("managed GitHub proposals", () => {
         { login },
         ...responses
       );
-    return { api, team, name, run, pr, list };
+    const pull = {
+      number: 7,
+      head: { sha, ref: name, repo: { id: 1 } },
+      base: { ref: "main", repo: { id: 1 } },
+      node_id: "pr7",
+      labels: [{ name: "keep" }],
+    };
+    return { api, team, name, run, pr, list, pull };
   }
+
+  const requestReview = { action: "openPR", sha, title: input.title } as const;
+  const yes = { name: "ui-impact" };
+  const no = { name: "no-ui-impact" };
 
   async function open() {
     const draft = await create();
-    await draft.run({ action: "openPR", sha, title: input.title }, ref, {
-      number: 7,
-      head: { sha },
-      node_id: "pr7",
-    });
+    await draft.run(requestReview, ref, [], draft.pull, [yes]);
     return draft;
   }
+
+  it("recovers a PR after labelling fails without creating another or replacing unrelated labels", async () => {
+    const { api, run, pull, list } = await create();
+    await expect(
+      run(requestReview, ref, [], pull, Response.json({}, { status: 403 }))
+    ).rejects.toThrow("label permissions");
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      url: expect.stringContaining("/issues/7/labels"),
+      body: { labels: ["ui-impact"] },
+    });
+    expect(await list(sha, "Alice")).toMatchObject({
+      proposals: [{ status: "draft" }],
+    });
+    const labels = [...pull.labels, no];
+    await run(
+      { ...requestReview, number: 7 },
+      ref,
+      [{ ...pull, labels }],
+      [...labels, yes],
+      [...pull.labels, yes]
+    );
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      url: expect.stringContaining("/issues/7/labels/no-ui-impact"),
+    });
+    expect(
+      api.requests.filter(
+        ({ url, method }) => method === "POST" && url.endsWith("/pulls")
+      )
+    ).toHaveLength(1);
+    expect(await list(sha, "Alice", { data: { nodes: [null] } })).toMatchObject(
+      {
+        proposals: [{ status: "review" }],
+      }
+    );
+  });
+
+  it("syncs a negative choice once and preserves delivery progress on retry", async () => {
+    const { api, run, pull, pr } = await create({
+      ...input.impact,
+      uiImpact: false,
+    });
+    await run(requestReview, ref, [], pull, [no]);
+    expect(api.requests.at(-1)?.body).toEqual({ labels: ["no-ui-impact"] });
+    await run(start, write, pr(), diff);
+    await run(requestReview, ref, [{ ...pull, labels: [no] }]);
+    expect(api.requests.at(-1)?.method).toBe("GET");
+    await run(finish, write, pr(), diff);
+  });
+
+  it("does not classify legacy proposals or break their commit trailers", async () => {
+    const { api, run, pull } = await create({
+      ...input.impact,
+      uiImpact: undefined,
+    });
+    await run(
+      { action: "commit", sha, title: "Edit", content: "text", path },
+      ref,
+      {
+        data: { createCommitOnBranch: { commit: { oid: sha } } },
+      }
+    );
+    await run(requestReview, ref, [], pull);
+    expect(api.requests.at(-1)?.url).toMatch(/\/pulls$/);
+  });
+
+  it("rejects a fork, stale head or different PR on retry before touching labels", async () => {
+    const { api, run, pull } = await create();
+    for (const candidate of [
+      { ...pull, head: { ...pull.head, repo: { id: 2 } } },
+      { ...pull, head: { ...pull.head, sha: "other" } },
+      { ...pull, number: 8 },
+    ]) {
+      await expect(
+        run({ ...requestReview, number: 7 }, ref, [candidate])
+      ).rejects.toThrow("changed");
+      expect(api.requests.at(-1)?.method).toBe("GET");
+    }
+  });
 
   it("uses the persisted proposal identity and metadata on each GitHub commit", async () => {
     const { run, api, name } = await create();
@@ -658,6 +807,12 @@ describe("managed GitHub proposals", () => {
       run({ ...start, sha: "old" }, write, pr(), diff)
     ).rejects.toThrow("approval");
     await expect(run(start, write, pr({ number: 8 }), diff)).rejects.toThrow(
+      "approval"
+    );
+    const incomplete = pr();
+    incomplete.data.repository.pullRequests.nodes[0].headRef.target.statusCheckRollup.contexts.nodes[1].conclusion =
+      "FAILURE";
+    await expect(run(start, write, incomplete, diff)).rejects.toThrow(
       "approval"
     );
     await run(start, write, pr(), diff);

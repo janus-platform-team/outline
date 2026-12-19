@@ -1,11 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load } from "js-yaml";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { newSpecDraft, proposalId, type Request } from "../shared/types";
 import { executeDemo } from "./demo";
+import frontmatter from "./frontmatter.json";
 import { operation } from "./schema";
 
 const branch = "feat/LSA-40-sample";
@@ -43,6 +51,7 @@ const change = {
     requirements: ["MOBILE-REQ-001"],
     components: ["vertex-ui", "vertex-api"],
     semver: "minor",
+    uiImpact: true,
     featureFlag: "extended_check_in",
     dependsOn: ["CP-43"],
   },
@@ -158,10 +167,14 @@ it("seeds Debrief as a managed draft and reviews linked layers together", async 
   const folder = join(specs, "domains", "learningspace", "debrief");
   const fresh = join(dir, "debrief.git");
   await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, "product.md"), "# Handoff\n## REQ-027 - Enter");
+  const impact = { ...change.impact, requirements: ["REQ-027"] };
+  await writeFile(
+    join(folder, "product.md"),
+    newSpecDraft([], "Handoff", "debrief", "product", impact).content
+  );
   await writeFile(
     join(folder, "engineering.md"),
-    "# Contract\nSee [[REQ-027]]"
+    newSpecDraft([], "Contract", "debrief", "engineering", impact).content
   );
   await writeFile(join(folder, "notes.md"), "# Not part of the proposal");
   const workspace = await executeDemo(
@@ -278,36 +291,64 @@ it("persists the proposal's canonical trailers in real Git history", async () =>
   );
 });
 
-it("keeps root and nested draft metadata consistent with the chosen file", () => {
-  const root = newSpecDraft([], "通知", "", "123-notifications");
+it("keeps root and nested draft metadata consistent with the chosen file", async () => {
+  const specs = process.env.SDD_INTEGRATION_SPECS;
+  if (specs) {
+    expect(
+      JSON.parse(
+        await readFile(join(specs, "../schema/frontmatter.json"), "utf8")
+      )
+    ).toEqual(frontmatter);
+  }
+  const root = newSpecDraft(
+    [],
+    "通知",
+    "",
+    "product",
+    change.impact,
+    "123-notifications"
+  );
   expect(root.path).toBe("specs/123-notifications.md");
-  expect(root.content).toContain("## SPEC-123-NOTIFICATIONS-REQ-001");
+  expect(root.content).toContain("## MOBILE-REQ-001");
   expect(load(root.content.split("---")[1])).toMatchObject({
     id: "SPEC-123-NOTIFICATIONS",
     domain: "general",
   });
-  const nested = newSpecDraft(["specs/app/null/Plan.md"], "Plan", "app/null");
+  const nested = newSpecDraft(
+    ["specs/app/null/Plan.md"],
+    "Plan",
+    "app/null",
+    "engineering",
+    change.impact
+  );
+  expect(nested.content).toContain("[[MOBILE-REQ-001]]");
   expect(nested.path).toBe("specs/app/null/plan-2.md");
   expect(load(nested.content.split("---")[1])).toMatchObject({
     id: "APP-NULL-PLAN-2",
     domain: "null",
+    owners: ["engineering"],
+    layer: "engineering",
   });
 });
 
 it("creates a unique draft on the proposal without replacing a file", async () => {
   const title = "Chéck in!";
-  const draft = newSpecDraft([path], title, "mobile");
+  const impact = { ...change.impact, requirements: ["MOBILE-REQ-003"] };
+  const draft = newSpecDraft([path], title, "mobile", "product", impact);
   expect(draft.path).toBe("specs/mobile/check-in-2.md");
-  expect(newSpecDraft([path], title, "mobile", "check-in").exists).toBe(true);
+  expect(
+    newSpecDraft([path], title, "mobile", "product", impact, "check-in").exists
+  ).toBe(true);
   expect(load(draft.content.split("---")[1])).toEqual({
     id: "MOBILE-CHECK-IN-2",
     domain: "mobile",
-    status: "draft",
+    layer: "product",
+    status: "proposed",
     owners: ["product"],
-    impacts: [],
+    impacts: impact.components,
   });
   expect(draft.content).toContain(`# ${title}\n`);
-  expect(draft.content).toContain("## MOBILE-CHECK-IN-2-REQ-001");
+  expect(draft.content).toContain("## MOBILE-REQ-003");
   const original = await read();
   const create = {
     action: "commit",
@@ -321,9 +362,9 @@ it("creates a unique draft on the proposal without replacing a file", async () =
   await run(create);
   await expect(run(create)).rejects.toThrow("changed");
   const { sha } = await read();
-  await expect(run({ ...create, sha, content: "replacement" })).rejects.toThrow(
-    "already exists"
-  );
+  await expect(
+    run({ ...create, sha, content: draft.content + "replacement" })
+  ).rejects.toThrow("already exists");
   expect(await run({ action: "read", path: draft.path })).toEqual({
     sha,
     content: draft.content,
@@ -406,14 +447,14 @@ it("blocks failed CI, resets stale approvals and refuses to overwrite newer main
     title: "Change",
   } as const;
   await run({ action: "createBranch", branch: "other" });
-  await run({ ...change, content: "No headings" });
+  await run({ ...change, content: original.content + "\n[[UNKNOWN]]\n" });
   const bad = await read();
   await run({ action: "openPR", title: "Review", sha: bad.sha });
   const { number, checks } = await proposal();
   expect(checks[0].status).toBe("FAILURE");
   await run({ action: "submitReview", number, sha: bad.sha, event: "APPROVE" });
   await expect(run({ action: "merge", number, sha: bad.sha })).rejects.toThrow(
-    "heading"
+    "unknown reference"
   );
   await run({
     ...change,
@@ -467,7 +508,13 @@ it("tracks real changes plus the initial spec, without exposing private identity
     },
   ]);
   expect((await list("another-user"))[0].mine).toBe(false);
-  const draft = newSpecDraft([], "Arrival", "mobile");
+  const draft = newSpecDraft(
+    [],
+    "Arrival",
+    "mobile",
+    "engineering",
+    change.impact
+  );
   await run({
     action: "commit",
     branch: name,

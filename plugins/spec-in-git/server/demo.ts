@@ -10,6 +10,7 @@ import { changedLines } from "./operations";
 import { proposalBranch, proposalTrailers } from "./proposals";
 import { systemVersions, verifyRelease } from "./releases";
 import { branch as branchName, specPath } from "./schema";
+import { validateSnapshot } from "./specification";
 
 const run = promisify(execFile);
 const empty = "0".repeat(40);
@@ -19,7 +20,8 @@ const seed = {
   "specs/mobile/check-in.md": `---
 id: MOBILE
 domain: mobile
-status: shipped
+layer: product
+status: approved
 owners: [product]
 impacts: [scheduling]
 ---
@@ -36,8 +38,9 @@ After check-in, show the appointment time and the waiting room number.
   "specs/scheduling/reminders.md": `---
 id: SCHED
 domain: scheduling
-status: shipped
-owners: [scheduling]
+layer: product
+status: approved
+owners: [product, scheduling]
 impacts: [mobile]
 ---
 # Appointment reminders
@@ -265,6 +268,7 @@ export async function executeDemo(
             requirements,
             components: ["vertex-ui", "learningspace-api"],
             semver: "minor",
+            uiImpact: true,
           },
         };
         const name = proposalBranch(state.ticket, state.title);
@@ -525,7 +529,25 @@ export async function executeDemo(
   }
   const review = await loadReview(previous, sha);
   const files: PullRequest["files"] = [];
-  let valid = true;
+  const documents = new Map<string, string>();
+  const paths = await git([
+    "ls-tree",
+    "-rz",
+    "--name-only",
+    sha,
+    "--",
+    "specs/",
+  ]);
+  for (const name of paths.split("\0").filter((item) => item.endsWith(".md"))) {
+    documents.set(name, await git(["cat-file", "blob", `${sha}:${name}`]));
+  }
+  let validationError: string | undefined;
+  try {
+    validateSnapshot(documents);
+  } catch (error) {
+    validationError =
+      error instanceof Error ? error.message : "Invalid specifications.";
+  }
   for (const name of names) {
     const patch = await git([
       "diff",
@@ -536,13 +558,6 @@ export async function executeDemo(
       "--",
       name,
     ]);
-    const content = await git(["cat-file", "blob", `${sha}:${name}`]).catch(
-      () => ""
-    );
-    valid &&=
-      /^#\s+\S/m.test(content) &&
-      (/^##+ .*REQ-\d+/m.test(content) ||
-        /\[\[(?:[A-Z0-9]+-)*REQ-\d+\]\]/.test(content));
     files.push({
       path: name,
       status: patch.includes("\nnew file mode ") ? "added" : "modified",
@@ -555,8 +570,8 @@ export async function executeDemo(
     reason = "This proposal is closed and read-only.";
   } else if (ancestor !== base) {
     reason = "Main has moved. Create a new proposal from main.";
-  } else if (!valid) {
-    reason = "Include a title and a requirement heading or reference.";
+  } else if (validationError) {
+    reason = validationError;
   } else if (review.threads.some((thread) => !thread.resolved)) {
     reason = "Resolve all conversations.";
   } else if (review.decision !== "APPROVED") {
@@ -578,7 +593,7 @@ export async function executeDemo(
       checks: [
         {
           name: "Demo · validate-specs",
-          status: valid ? "SUCCESS" : "FAILURE",
+          status: validationError ? "FAILURE" : "SUCCESS",
         },
       ],
       demo: { description: review.description, notes: review.notes },
